@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TV Motion Runner — Hands-Free Dwell</title>
+  <style>
+    :root {
+      --bg: #070c10;
+      --panel: rgba(15, 23, 32, 0.9);
+      --border: rgba(148, 163, 184, 0.24);
+      --accent: #22c55e;
+      --p1: #38bdf8;
+      --p2: #f472b6;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --text: #f8fafc;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    html, body { margin: 0; width: 100%; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
+
+    .app { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+
+    header {
+      position: relative; z-index: 20;
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between;
+      padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border); backdrop-filter: blur(8px);
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+    .app.tv-clean header,
+    .app.tv-clean .hud { opacity: 0; pointer-events: none; position: fixed; left: 0; right: 0; }
+    .app.tv-clean header { top: 0; transform: translateY(-100%); }
+    .app.tv-clean .hud { bottom: 0; transform: translateY(100%); }
+
+    .controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    button, select {
+      background: #17222d; color: var(--text); border: 1px solid #33485a;
+      border-radius: 8px; padding: 6px 10px; font-weight: 600; font-size: 12px; cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: #052e16; border: none; }
+    button.active { outline: 2px solid var(--accent); }
+    .badge { padding: 4px 8px; border-radius: 999px; background: rgba(30,41,59,0.9); border: 1px solid var(--border); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+    input[type="range"] { width: 68px; accent-color: var(--accent); }
+
+    .stage {
+      position: relative; flex: 1; width: 100%; height: 100%;
+      background: radial-gradient(circle at 50% 15%, #16362c 0%, #0b161a 55%, #060a0e 100%);
+      transition: background 1.2s ease;
+      overflow: hidden;
+    }
+    .stage.biome-caverns { background: radial-gradient(circle at 50% 15%, #173454 0%, #0b1224 58%, #050811 100%); }
+    .stage.biome-volcano { background: radial-gradient(circle at 50% 15%, #5c1d16 0%, #240d0c 58%, #0b0505 100%); }
+
+    .lanes { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(4, 1fr); }
+    .lanes.solo { grid-template-columns: repeat(3, 1fr); }
+    .lane { position: relative; border-right: 1px dashed rgba(148,163,184,0.22); }
+    .lane.p1-zone { background: linear-gradient(180deg, rgba(56,189,248,0.06), transparent 65%); }
+    .lane.p2-zone { background: linear-gradient(180deg, rgba(244,114,182,0.06), transparent 65%); }
+    .lanes:not(.solo) .lane:nth-child(2) { border-right: 3px solid rgba(250,204,21,0.38); }
+
+    .zone-tags {
+      position: absolute; top: 64px; left: 0; right: 0; z-index: 5;
+      display: flex; justify-content: space-between; align-items: center; padding: 0 20px; pointer-events: none;
+    }
+    .zone-tag { font-size: 12px; font-weight: 800; letter-spacing: 0.05em; padding: 4px 10px; border-radius: 999px; background: rgba(15,23,42,0.75); border: 1px solid var(--border); }
+    .zone-tag.p1 { color: var(--p1); }
+    .zone-tag.p2 { color: var(--p2); }
+    .biome-pill { font-size: 12px; font-weight: 800; padding: 4px 12px; border-radius: 999px; background: rgba(15,23,42,0.82); border: 1px solid var(--warn); color: #fde68a; }
+
+    .telegraph {
+      position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 15;
+      background: rgba(10,16,24,0.9); border: 1px solid var(--warn); color: #fde68a;
+      padding: 8px 18px; border-radius: 999px; font-weight: 800; font-size: clamp(14px, 2vw, 20px);
+      white-space: nowrap; box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+    }
+
+    .dwell-tile {
+      position: relative; border-radius: 20px; padding: 18px;
+      background: rgba(15, 23, 34, 0.92); border: 2px solid rgba(148, 163, 184, 0.35);
+      color: var(--text); font-weight: 800; text-align: center; cursor: pointer;
+      overflow: hidden; transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .dwell-tile.selected { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(34,197,94,0.25); }
+    .dwell-tile.hovered { transform: scale(1.03); border-color: #fde68a; }
+    .dwell-fill {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 0%;
+      background: linear-gradient(180deg, rgba(34,197,94,0.22), rgba(34,197,94,0.48));
+      pointer-events: none; transition: height 0.05s linear;
+    }
+    .dwell-tile span, .dwell-tile small { position: relative; z-index: 2; display: block; }
+    .dwell-tile small { font-size: 12px; color: #cbd5e1; font-weight: 600; margin-top: 4px; }
+
+    .pause-dwell {
+      position: absolute; top: 16px; left: 16px; z-index: 22;
+      padding: 10px 14px; border-radius: 14px; font-size: 12px;
+    }
+
+    .lobby {
+      position: absolute; inset: 0; z-index: 28;
+      display: none; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+      background: rgba(5, 10, 16, 0.84); backdrop-filter: blur(8px); padding: 24px;
+    }
+    .lobby.open { display: flex; }
+    .lobby h1 { margin: 0; font-size: clamp(24px, 3.6vw, 40px); }
+    .lobby p { margin: 0; color: #cbd5e1; font-size: 14px; }
+    .tile-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(150px, 230px)); gap: 14px; width: min(92vw, 720px);
+    }
+    .tile-row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+
+    .player {
+      position: absolute; bottom: 16%; width: 78px; height: 104px;
+      transform: translate(-50%, 0) scaleY(1); border-radius: 18px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      font-weight: 900; font-size: 14px; transition: left 0.08s ease-out, transform 0.12s ease-out, bottom 0.12s ease-out;
+      z-index: 10;
+    }
+    .player.p1 { background: var(--p1); color: #062538; box-shadow: 0 12px 30px rgba(56,189,248,0.35); }
+    .player.p2 { background: var(--p2); color: #3b0724; box-shadow: 0 12px 30px rgba(244,114,182,0.35); }
+    .player.duck { transform: translate(-50%, 30px) scaleY(0.5); }
+    .player.invuln { outline: 4px solid #fef08a; animation: blink 0.22s infinite alternate; }
+    .player.missing { opacity: 0.35; filter: grayscale(0.7); }
+    .player small { font-size: 10px; opacity: 0.85; }
+    @keyframes blink { from { opacity: 1; } to { opacity: 0.45; } }
+
+    .obstacle {
+      position: absolute; top: -64px; height: 52px;
+      border-radius: 12px; background: var(--danger); color: #fff;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 13px; z-index: 8; box-shadow: 0 8px 20px rgba(239,68,68,0.35);
+    }
+    .obstacle.duck-obs { background: #8b5cf6; }
+    .obstacle.clap-obs { background: #eab308; color: #1f1600; }
+
+    .shockwave {
+      position: absolute; inset: 0; z-index: 14; pointer-events: none;
+      background: radial-gradient(circle, rgba(250,204,21,0.38) 0%, transparent 70%);
+      opacity: 0; transition: opacity 0.28s ease;
+    }
+    .shockwave.active { opacity: 1; }
+
+    .hand-cursor {
+      position: fixed; left: 50%; top: 50%; width: 54px; height: 54px; z-index: 50;
+      transform: translate(-50%, -50%); pointer-events: none; display: none;
+    }
+    .hand-cursor.active { display: block; }
+    .hand-cursor svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+    .hand-cursor circle.ring {
+      fill: rgba(253, 224, 71, 0.14); stroke: #fde047; stroke-width: 5;
+      stroke-dasharray: 138; stroke-dashoffset: 138;
+    }
+
+    .pip-wrap {
+      position: fixed; right: 16px; bottom: 56px; z-index: 25;
+      width: min(25vw, 250px); aspect-ratio: 4/3;
+      border-radius: 14px; overflow: hidden; border: 2px solid rgba(148,163,184,0.45);
+      background: #000; box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+    }
+    .app.tv-clean .pip-wrap { width: min(19vw, 210px); bottom: 16px; opacity: 0.9; }
+    .pip-wrap.hidden { display: none; }
+    video, canvas.overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    .zone-divider { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: rgba(250,204,21,0.75); pointer-events: none; }
+
+    .tv-exit {
+      display: none; position: fixed; top: 14px; right: 14px; z-index: 30;
+      background: rgba(15,23,42,0.78); border: 1px solid var(--border);
+    }
+    .app.tv-clean .tv-exit { display: inline-flex; }
+
+    .modal {
+      position: fixed; inset: 0; z-index: 40; display: none; align-items: center; justify-content: center;
+      background: rgba(3,7,12,0.78); backdrop-filter: blur(6px);
+    }
+    .modal.open { display: flex; }
+    .modal-card {
+      width: min(92vw, 460px); background: #0f1722; border: 1px solid var(--border);
+      border-radius: 18px; padding: 24px; text-align: center; box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+    }
+    .modal-card h2 { margin: 0 0 8px; }
+    .modal-card p { color: #cbd5e1; margin: 0 0 18px; font-size: 14px; }
+
+    .hud {
+      position: relative; z-index: 20;
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center;
+      padding: 8px 14px; background: var(--panel); border-top: 1px solid var(--border); font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <header>
+      <strong>TV Motion Runner · Hands-Free Dwell</strong>
+      <div class="controls">
+        <button id="startBtn" class="primary">Start Camera</button>
+        <button id="calBtn">Calibrate (3s)</button>
+        <button id="lobbyBtn">Map Menu</button>
+        <button id="playersBtn" class="active">2-Player</button>
+        <select id="timerSelect">
+          <option value="60">1m Quick</option>
+          <option value="180" selected>3m Adventure</option>
+          <option value="0">Endless</option>
+        </select>
+        <button id="audioBtn" class="active">Sound On</button>
+        <button id="pipBtn">PiP</button>
+        <button id="tvBtn">TV Cast</button>
+        <select id="modeSelect">
+          <option value="wired">Wired (0.00s)</option>
+          <option value="cast" selected>Cast (+0.25s)</option>
+        </select>
+        <label class="badge">Lead <span id="leadVal">0.25</span>s
+          <input id="leadSlider" type="range" min="0" max="0.7" step="0.05" value="0.25" />
+        </label>
+      </div>
+    </header>
+
+    <button class="tv-exit" id="exitTvBtn">Show Controls</button>
+
+    <div class="stage" id="stage">
+      <div class="shockwave" id="shockwave"></div>
+      <div class="telegraph" id="telegraph">Hold hand over a tile to select</div>
+
+      <div class="dwell-tile pause-dwell" data-dwell="pause" data-dwell-ms="2200">
+        <div class="dwell-fill"></div>
+        <span>HOLD TO PAUSE</span>
+        <small>2.2s dwell</small>
+      </div>
+
+      <div class="zone-tags">
+        <span class="zone-tag p1" id="p1Tag">P1 ♥♥♥</span>
+        <span class="biome-pill" id="biomePill">Lost Jungle · 03:00</span>
+        <span class="zone-tag p2" id="p2Tag">P2 ♥♥♥</span>
+      </div>
+
+      <div class="lanes" id="lanes">
+        <div class="lane p1-zone"></div>
+        <div class="lane p1-zone"></div>
+        <div class="lane p2-zone"></div>
+        <div class="lane p2-zone"></div>
+      </div>
+
+      <div class="player p1 missing" id="p1">P1<small id="p1State">WAIT</small></div>
+      <div class="player p2 missing" id="p2">P2<small id="p2State">WAIT</small></div>
+
+      <div class="lobby open" id="lobby">
+        <h1>Expedition Select</h1>
+        <p>Hold your raised hand over a biome tile (1.5s) — no phone tapping needed.</p>
+        <div class="tile-grid">
+          <div class="dwell-tile selected" data-biome="jungle" data-dwell-ms="1500">
+            <div class="dwell-fill"></div>
+            <span>Lost Jungle</span>
+            <small>Starter Biome</small>
+          </div>
+          <div class="dwell-tile" data-biome="caverns" data-dwell-ms="1500">
+            <div class="dwell-fill"></div>
+            <span>Crystal Caverns</span>
+            <small>Echo Run</small>
+          </div>
+          <div class="dwell-tile" data-biome="volcano" data-dwell-ms="1500">
+            <div class="dwell-fill"></div>
+            <span>Volcano Dash</span>
+            <small>High Tempo</small>
+          </div>
+        </div>
+        <div class="tile-row">
+          <div class="dwell-tile" data-dwell="start" data-dwell-ms="1400" style="min-width:220px;border-color:var(--accent);">
+            <div class="dwell-fill"></div>
+            <span>START RUN</span>
+            <small>Launch TV Expedition</small>
+          </div>
+          <div class="dwell-tile" data-dwell="toggle2p" data-dwell-ms="1400" style="min-width:180px;">
+            <div class="dwell-fill"></div>
+            <span id="lobby2pLabel">Mode: 2-Player</span>
+            <small>Switch 1P / 2P</small>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pip-wrap" id="pipWrap">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay" class="overlay"></canvas>
+      <div class="zone-divider" id="zoneDivider"></div>
+    </div>
+
+    <div class="hud">
+      <div>
+        <span style="color:var(--p1);font-weight:700;">P1:</span> <strong id="p1Score">0</strong>
+        · <span style="color:var(--p2);font-weight:700;">P2:</span> <strong id="p2Score">0</strong>
+        · Team Boosts: <strong id="teamBoosts">0</strong>
+        · Best: <strong id="bestScore">0</strong>
+      </div>
+      <div class="badge" id="status">Hand cursor tracks raised wrist · Mouse works too</div>
+    </div>
+  </div>
+
+  <div class="hand-cursor" id="handCursor">
+    <svg viewBox="0 0 60 60">
+      <circle class="ring" id="cursorRing" cx="30" cy="30" r="22" />
+    </svg>
+  </div>
+
+  <div class="modal" id="summaryModal">
+    <div class="modal-card">
+      <h2 id="summaryTitle">Run Complete!</h2>
+      <p id="summaryBody">Great workout in the living room.</p>
+      <div class="tile-row">
+        <div class="dwell-tile" data-dwell="start" data-dwell-ms="1400" style="min-width:170px;border-color:var(--accent);">
+          <div class="dwell-fill"></div>
+          <span>RUN AGAIN</span>
+          <small>Hold to restart</small>
+        </div>
+        <div class="dwell-tile" data-dwell="lobby" data-dwell-ms="1400" style="min-width:170px;">
+          <div class="dwell-fill"></div>
+          <span>MAP MENU</span>
+          <small>Switch biome</small>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+    const appEl = document.getElementById("app");
+    const stageEl = document.getElementById("stage");
+    const lanesEl = document.getElementById("lanes");
+    const shockwaveEl = document.getElementById("shockwave");
+    const lobbyEl = document.getElementById("lobby");
+    const summaryModal = document.getElementById("summaryModal");
+    const handCursor = document.getElementById("handCursor");
+    const cursorRing = document.getElementById("cursorRing");
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("overlay");
+    const ctx = canvas.getContext("2d");
+    const pipWrap = document.getElementById("pipWrap");
+    const zoneDivider = document.getElementById("zoneDivider");
+    const p1Tag = document.getElementById("p1Tag");
+    const p2Tag = document.getElementById("p2Tag");
+    const biomePill = document.getElementById("biomePill");
+    const telegraphEl = document.getElementById("telegraph");
+    const statusEl = document.getElementById("status");
+    const modeSelect = document.getElementById("modeSelect");
+    const leadSlider = document.getElementById("leadSlider");
+    const leadVal = document.getElementById("leadVal");
+    const timerSelect = document.getElementById("timerSelect");
+
+    const BEST_KEY = "tv_runner_best_v3";
+    let bestScore = Number(localStorage.getItem(BEST_KEY) || 0);
+    document.getElementById("bestScore").textContent = bestScore;
+
+    const savedLead = localStorage.getItem("tv_runner_lead_v3");
+    if (savedLead !== null) {
+      leadSlider.value = savedLead;
+      leadVal.textContent = Number(savedLead).toFixed(2);
+    }
+
+    let audioCtx = null, soundOn = true;
+    function beep(freq, dur = 0.09, type = "sine", vol = 0.08) {
+      if (!soundOn) return;
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = type; o.frequency.value = freq;
+      g.gain.value = vol;
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(); o.stop(audioCtx.currentTime + dur);
+    }
+
+    const BIOME_META = {
+      jungle:  { label: "Lost Jungle",    cls: "",               baseSpeed: 7.5 },
+      caverns: { label: "Crystal Caverns", cls: "biome-caverns", baseSpeed: 8.6 },
+      volcano: { label: "Volcano Dash",    cls: "biome-volcano", baseSpeed: 9.8 }
+    };
+    let selectedBiome = "jungle";
+    let twoPlayer = true, runActive = false, cameraRunning = false, lastTime = -1;
+    let runElapsed = 0, teamBoosts = 0, landmarker = null, latestPoses = [];
+    const obstacles = [];
+
+    const P1_MAX_X = 0.46, P2_MIN_X = 0.54, MIN_SHOULDER_WIDTH = 0.07;
+
+    function applyBiomeStyle(key) {
+      selectedBiome = key;
+      const meta = BIOME_META[key];
+      stageEl.className = "stage " + meta.cls;
+      document.querySelectorAll("[data-biome]").forEach(t => t.classList.toggle("selected", t.dataset.biome === key));
+      biomePill.textContent = `${meta.label} · Ready`;
+    }
+
+    function getLaneLayout() {
+      return twoPlayer
+        ? { count: 4, centers: ["12.5%", "37.5%", "62.5%", "87.5%"], lefts: ["2%", "27%", "52%", "77%"], width: "21%" }
+        : { count: 3, centers: ["16.66%", "50%", "83.33%"], lefts: ["3.5%", "36.8%", "70.1%"], width: "26.3%" };
+    }
+
+    function makePlayer(id, el, stateEl, scoreEl, lanes, defaultX) {
+      return {
+        id, el, stateEl, scoreEl, lanes,
+        laneIdx: 0, lastLaneIdx: 0, lastLaneMoveAt: 0,
+        score: 0, hp: 3, lastX: defaultX, tracked: false,
+        baselineY: null, baselineX: defaultX, torsoScale: 0.22,
+        action: "RUN", invulnUntil: 0, lastJump: 0, lastDuck: 0, lastClap: 0,
+        jumpTimer: null, duckTimer: null
+      };
+    }
+
+    const p1 = makePlayer("P1", document.getElementById("p1"), document.getElementById("p1State"), document.getElementById("p1Score"), [0, 1], 0.25);
+    const p2 = makePlayer("P2", document.getElementById("p2"), document.getElementById("p2State"), document.getElementById("p2Score"), [2, 3], 0.75);
+
+    function hearts(hp) { return "♥".repeat(Math.max(0, hp)) + "♡".repeat(Math.max(0, 3 - hp)); }
+
+    function renderPlayers() {
+      const layout = getLaneLayout();
+      for (const p of [p1, p2]) {
+        const globalLane = p.lanes[Math.max(0, Math.min(p.lanes.length - 1, p.laneIdx))];
+        p.el.style.left = layout.centers[globalLane];
+        p.el.style.width = twoPlayer ? "78px" : "92px";
+        p.el.classList.toggle("missing", !p.tracked);
+        p.el.classList.toggle("invuln", performance.now() < p.invulnUntil);
+        p.scoreEl.textContent = p.score;
+      }
+      p1Tag.textContent = `P1 ${hearts(p1.hp)}`;
+      p2Tag.textContent = `P2 ${hearts(p2.hp)}`;
+    }
+
+    function setTwoPlayer(enabled) {
+      twoPlayer = enabled;
+      lanesEl.classList.toggle("solo", !enabled);
+      document.getElementById("playersBtn").classList.toggle("active", enabled);
+      document.getElementById("playersBtn").textContent = enabled ? "2-Player" : "1-Player";
+      document.getElementById("lobby2pLabel").textContent = enabled ? "Mode: 2-Player" : "Mode: 1-Player";
+      p2.el.style.display = enabled ? "flex" : "none";
+      p2Tag.style.display = enabled ? "inline-flex" : "none";
+      zoneDivider.style.display = enabled ? "block" : "none";
+      p1.lanes = enabled ? [0, 1] : [0, 1, 2];
+      p1.laneIdx = enabled ? 0 : 1;
+      p1.lastLaneIdx = p1.laneIdx;
+      while (obstacles.length) obstacles.pop().el.remove();
+      renderPlayers();
+    }
+    setTwoPlayer(true);
+    applyBiomeStyle("jungle");
+
+    function openLobby() {
+      runActive = false;
+      summaryModal.classList.remove("open");
+      lobbyEl.classList.add("open");
+      telegraphEl.textContent = "Hold hand over a biome to pick";
+    }
+
+    function startRun() {
+      p1.hp = 3; p2.hp = 3; p1.score = 0; p2.score = 0;
+      teamBoosts = 0; runElapsed = 0; runActive = true;
+      document.getElementById("teamBoosts").textContent = 0;
+      lobbyEl.classList.remove("open");
+      summaryModal.classList.remove("open");
+      while (obstacles.length) obstacles.pop().el.remove();
+      telegraphEl.textContent = `GO! ${BIOME_META[selectedBiome].label}`;
+      beep(660, 0.14, "triangle", 0.1);
+      renderPlayers();
+    }
+
+    function endRun(reason) {
+      runActive = false;
+      const total = p1.score + (twoPlayer ? p2.score : 0);
+      if (total > bestScore) {
+        bestScore = total;
+        localStorage.setItem(BEST_KEY, String(bestScore));
+        document.getElementById("bestScore").textContent = bestScore;
+      }
+      document.getElementById("summaryTitle").textContent = reason;
+      document.getElementById("summaryBody").textContent =
+        `Total Score: ${total} (P1 ${p1.score}${twoPlayer ? ` · P2 ${p2.score}` : ""}) · Team Boosts: ${teamBoosts} · Best: ${bestScore}`;
+      summaryModal.classList.add("open");
+    }
+
+    let dwellTarget = null, dwellProgressMs = 0, lastDwellTick = performance.now(), dwellCooldownUntil = 0;
+
+    function activateTile(tile) {
+      beep(880, 0.12, "triangle", 0.12);
+      if (tile.dataset.biome) applyBiomeStyle(tile.dataset.biome);
+      if (tile.dataset.dwell === "start") startRun();
+      if (tile.dataset.dwell === "lobby") openLobby();
+      if (tile.dataset.dwell === "toggle2p") setTwoPlayer(!twoPlayer);
+      if (tile.dataset.dwell === "pause") openLobby();
+    }
+
+    function updateDwellAt(clientX, clientY, active) {
+      const now = performance.now();
+      const dt = Math.min(120, now - lastDwellTick);
+      lastDwellTick = now;
+
+      handCursor.classList.toggle("active", active);
+      if (!active) {
+        dwellTarget = null;
+        dwellProgressMs = 0;
+        cursorRing.style.strokeDashoffset = 138;
+        document.querySelectorAll(".dwell-tile").forEach(t => {
+          t.classList.remove("hovered");
+          t.querySelector(".dwell-fill").style.height = "0%";
+        });
+        return;
+      }
+
+      handCursor.style.left = clientX + "px";
+      handCursor.style.top = clientY + "px";
+
+      const el = document.elementFromPoint(clientX, clientY);
+      const tile = el ? el.closest(".dwell-tile") : null;
+      const visibleTile = tile && tile.offsetParent !== null ? tile : null;
+
+      if (visibleTile !== dwellTarget) {
+        if (dwellTarget) {
+          dwellTarget.classList.remove("hovered");
+          dwellTarget.querySelector(".dwell-fill").style.height = "0%";
+        }
+        dwellTarget = visibleTile;
+        dwellProgressMs = 0;
+      }
+
+      if (!dwellTarget || now < dwellCooldownUntil) {
+        cursorRing.style.strokeDashoffset = 138;
+        return;
+      }
+
+      dwellTarget.classList.add("hovered");
+      dwellProgressMs += dt;
+      const needed = Number(dwellTarget.dataset.dwellMs || 1500);
+      const ratio = Math.min(1, dwellProgressMs / needed);
+      dwellTarget.querySelector(".dwell-fill").style.height = `${ratio * 100}%`;
+      cursorRing.style.strokeDashoffset = String(138 * (1 - ratio));
+
+      if (ratio >= 1) {
+        const doneTile = dwellTarget;
+        dwellTarget = null;
+        dwellProgressMs = 0;
+        dwellCooldownUntil = now + 700;
+        doneTile.classList.remove("hovered");
+        doneTile.querySelector(".dwell-fill").style.height = "0%";
+        cursorRing.style.strokeDashoffset = 138;
+        activateTile(doneTile);
+      }
+    }
+
+    window.addEventListener("mousemove", (e) => {
+      if (!cameraRunning && (!runActive || lobbyEl.classList.contains("open") || summaryModal.classList.contains("open"))) {
+        updateDwellAt(e.clientX, e.clientY, true);
+      }
+    });
+
+    function setPlayerLane(p, nextIdx) {
+      const clamped = Math.max(0, Math.min(p.lanes.length - 1, nextIdx));
+      if (clamped !== p.laneIdx) {
+        p.lastLaneIdx = p.laneIdx;
+        p.laneIdx = clamped;
+        p.lastLaneMoveAt = performance.now();
+        renderPlayers();
+      }
+    }
+
+    function doJump(p) {
+      const now = performance.now();
+      if (now - p.lastJump < 500) return;
+      p.lastJump = now; p.action = "JUMP"; p.score += 10;
+      p.stateEl.textContent = "JUMP"; p.el.style.bottom = "44%";
+      beep(520, 0.09, "triangle");
+      clearTimeout(p.jumpTimer);
+      p.jumpTimer = setTimeout(() => { p.el.style.bottom = "16%"; p.action = "RUN"; p.stateEl.textContent = "RUN"; }, 430);
+      renderPlayers();
+    }
+
+    function doDuck(p) {
+      const now = performance.now();
+      if (now - p.lastDuck < 500) return;
+      p.lastDuck = now; p.action = "DUCK"; p.score += 10;
+      p.stateEl.textContent = "DUCK"; p.el.classList.add("duck");
+      beep(240, 0.1, "sawtooth", 0.05);
+      clearTimeout(p.duckTimer);
+      p.duckTimer = setTimeout(() => { p.el.classList.remove("duck"); p.action = "RUN"; p.stateEl.textContent = "RUN"; }, 460);
+      renderPlayers();
+    }
+
+    function doClap(p) {
+      const now = performance.now();
+      if (now - p.lastClap < 650) return;
+      p.lastClap = now; p.score += 25; p.stateEl.textContent = "CLAP!";
+      beep(780, 0.08, "sine", 0.09);
+      if (twoPlayer && Math.abs(p1.lastClap - p2.lastClap) < 800 && p1.lastClap > 0 && p2.lastClap > 0) {
+        teamBoosts++;
+        p1.lastClap = p2.lastClap = 0;
+        p1.score += 50; p2.score += 50;
+        document.getElementById("teamBoosts").textContent = teamBoosts;
+        telegraphEl.textContent = "TEAM CLAP SHOCKWAVE!";
+        shockwaveEl.classList.add("active");
+        setTimeout(() => shockwaveEl.classList.remove("active"), 300);
+        beep(980, 0.22, "triangle", 0.12);
+        while (obstacles.length) obstacles.pop().el.remove();
+      }
+      renderPlayers();
+    }
+
+    function damagePlayer(p, reason) {
+      const now = performance.now();
+      if (now < p.invulnUntil) return;
+      p.hp = Math.max(0, p.hp - 1);
+      p.invulnUntil = now + 1300;
+      p.stateEl.textContent = "OOPS!";
+      beep(150, 0.2, "sawtooth", 0.1);
+      telegraphEl.textContent = `${p.id} hit ${reason} — keep moving!`;
+      renderPlayers();
+      if ((twoPlayer && p1.hp === 0 && p2.hp === 0) || (!twoPlayer && p1.hp === 0)) {
+        endRun("Out of shields!");
+      }
+    }
+
+    document.getElementById("lobbyBtn").addEventListener("click", openLobby);
+    document.getElementById("playersBtn").addEventListener("click", () => setTwoPlayer(!twoPlayer));
+    document.getElementById("audioBtn").addEventListener("click", (e) => {
+      soundOn = !soundOn;
+      e.target.classList.toggle("active", soundOn);
+      e.target.textContent = soundOn ? "Sound On" : "Muted";
+    });
+    document.getElementById("pipBtn").addEventListener("click", () => pipWrap.classList.toggle("hidden"));
+    document.getElementById("tvBtn").addEventListener("click", async () => {
+      appEl.classList.add("tv-clean");
+      try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); } catch {}
+    });
+    document.getElementById("exitTvBtn").addEventListener("click", async () => {
+      appEl.classList.remove("tv-clean");
+      try { if (document.fullscreenElement) await document.exitFullscreen(); } catch {}
+    });
+    modeSelect.addEventListener("change", () => {
+      const v = modeSelect.value === "wired" ? 0 : 0.25;
+      leadSlider.value = v; leadVal.textContent = v.toFixed(2);
+      localStorage.setItem("tv_runner_lead_v3", String(v));
+    });
+    leadSlider.addEventListener("input", () => {
+      const v = Number(leadSlider.value);
+      leadVal.textContent = v.toFixed(2);
+      localStorage.setItem("tv_runner_lead_v3", String(v));
+    });
+
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (k === "a") setPlayerLane(p1, p1.laneIdx - 1);
+      if (k === "d") setPlayerLane(p1, p1.laneIdx + 1);
+      if (k === "w") doJump(p1);
+      if (k === "s") doDuck(p1);
+      if (k === "e") doClap(p1);
+      if (k === "j") setPlayerLane(p2, p2.laneIdx - 1);
+      if (k === "l") setPlayerLane(p2, p2.laneIdx + 1);
+      if (k === "i") doJump(p2);
+      if (k === "k") doDuck(p2);
+      if (k === "o") doClap(p2);
+    });
+
+    function assignPoses(poses) {
+      const candidates = (poses || [])
+        .filter(lm => lm && lm.length > 24)
+        .map(lm => {
+          const midX = 1 - (lm[11].x + lm[12].x) * 0.5;
+          const midY = (lm[11].y + lm[12].y) * 0.5;
+          const hipY = (lm[23].y + lm[24].y) * 0.5;
+          const shoulderW = Math.abs(lm[11].x - lm[12].x);
+          return { lm, midX, midY, torso: Math.max(0.12, Math.abs(hipY - midY)), shoulderW };
+        })
+        .filter(c => c.shoulderW >= MIN_SHOULDER_WIDTH);
+
+      if (!twoPlayer) {
+        p1.tracked = candidates.length > 0; p2.tracked = false;
+        return { p1Pose: candidates[0] || null, p2Pose: null };
+      }
+
+      let bestP1 = null, bestP1D = Infinity, bestP2 = null, bestP2D = Infinity;
+      for (const c of candidates) {
+        if (c.midX <= P1_MAX_X) {
+          const d = Math.abs(c.midX - p1.lastX);
+          if (d < bestP1D && d < 0.35) { bestP1D = d; bestP1 = c; }
+        } else if (c.midX >= P2_MIN_X) {
+          const d = Math.abs(c.midX - p2.lastX);
+          if (d < bestP2D && d < 0.35) { bestP2D = d; bestP2 = c; }
+        }
+      }
+      if (bestP1) p1.lastX = bestP1.midX;
+      if (bestP2) p2.lastX = bestP2.midX;
+      p1.tracked = !!bestP1; p2.tracked = !!bestP2;
+      return { p1Pose: bestP1, p2Pose: bestP2 };
+    }
+
+    function driveDwellFromPose(pose) {
+      if (!pose) { updateDwellAt(0, 0, false); return; }
+      const lw = pose.lm[15], rw = pose.lm[16];
+      const pick = lw.y < rw.y ? lw : rw;
+      const sx = (1 - pick.x) * window.innerWidth;
+      const sy = pick.y * window.innerHeight;
+      const inMenu = lobbyEl.classList.contains("open") || summaryModal.classList.contains("open");
+      if (inMenu || runActive) updateDwellAt(sx, sy, true);
+      else updateDwellAt(0, 0, false);
+    }
+
+    function applyPoseControls(p, c) {
+      if (!c || p.baselineY === null || !runActive) return;
+      const dx = c.midX - p.baselineX;
+      const maxIdx = p.lanes.length - 1;
+      setPlayerLane(p, dx < -0.09 ? 0 : dx > 0.09 ? maxIdx : Math.floor(maxIdx / 2));
+
+      const jumpThresh = Math.max(0.07, p.torsoScale * 0.38);
+      const duckThresh = Math.max(0.09, p.torsoScale * 0.48);
+      if (c.midY < p.baselineY - jumpThresh) doJump(p);
+      else if (c.midY > p.baselineY + duckThresh) doDuck(p);
+
+      const wristDist = Math.hypot(c.lm[15].x - c.lm[16].x, c.lm[15].y - c.lm[16].y);
+      if (wristDist < 0.085) doClap(p);
+    }
+
+    document.getElementById("startBtn").addEventListener("click", async () => {
+      if (cameraRunning) return;
+      statusEl.textContent = "Loading MediaPipe Pose...";
+      const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+      landmarker = await PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numPoses: 2
+      });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 640, height: 480 }, audio: false });
+      video.srcObject = stream;
+      await video.play();
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      cameraRunning = true;
+      statusEl.textContent = "Camera live — hold hand on a tile or Calibrate";
+      requestAnimationFrame(poseLoop);
+    });
+
+    document.getElementById("calBtn").addEventListener("click", () => {
+      telegraphEl.textContent = "Stand tall in your zone (3s)...";
+      const s1 = [], s2 = [];
+      const t0 = performance.now();
+      const iv = setInterval(() => {
+        const { p1Pose, p2Pose } = assignPoses(latestPoses);
+        if (p1Pose) s1.push(p1Pose);
+        if (p2Pose) s2.push(p2Pose);
+        if (performance.now() - t0 >= 3000) {
+          clearInterval(iv);
+          if (s1.length) { p1.baselineY = avg(s1, "midY"); p1.baselineX = avg(s1, "midX"); p1.torsoScale = avg(s1, "torso"); }
+          if (s2.length) { p2.baselineY = avg(s2, "midY"); p2.baselineX = avg(s2, "midX"); p2.torsoScale = avg(s2, "torso"); }
+          telegraphEl.textContent = "Calibrated! Hold hand over START RUN";
+        }
+      }, 100);
+    });
+
+    function avg(arr, key) { return arr.reduce((a, b) => a + b[key], 0) / arr.length; }
+
+    function drawSkeleton(c, color) {
+      ctx.fillStyle = color;
+      for (const idx of [11, 12, 15, 16, 23, 24]) {
+        ctx.beginPath();
+        ctx.arc(c.lm[idx].x * canvas.width, c.lm[idx].y * canvas.height, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function poseLoop(now) {
+      if (!cameraRunning) return;
+      if (video.readyState >= 2 && now !== lastTime) {
+        lastTime = now;
+        const res = landmarker.detectForVideo(video, now);
+        latestPoses = res.landmarks || [];
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const { p1Pose, p2Pose } = assignPoses(latestPoses);
+        if (p1Pose) drawSkeleton(p1Pose, "#38bdf8");
+        if (p2Pose) drawSkeleton(p2Pose, "#f472b6");
+        driveDwellFromPose(p1Pose || p2Pose);
+        applyPoseControls(p1, p1Pose);
+        if (twoPlayer) applyPoseControls(p2, p2Pose);
+        renderPlayers();
+      }
+      requestAnimationFrame(poseLoop);
+    }
+
+    let beatStep = 0;
+    setInterval(() => {
+      if (!runActive) return;
+      runElapsed += 0.5;
+      beep(beatStep % 2 === 0 ? 110 : 146, 0.05, "sine", 0.04);
+      beatStep++;
+
+      const limit = Number(timerSelect.value);
+      const remaining = limit > 0 ? Math.max(0, limit - runElapsed) : runElapsed;
+      const mins = String(Math.floor(remaining / 60)).padStart(2, "0");
+      const secs = String(Math.floor(remaining % 60)).padStart(2, "0");
+      biomePill.textContent = `${BIOME_META[selectedBiome].label} · ${mins}:${secs}`;
+      if (limit > 0 && remaining <= 0) endRun("Adventure Complete!");
+    }, 500);
+
+    setInterval(() => {
+      if (!runActive) return;
+      const layout = getLaneLayout();
+      const leadMs = Number(leadSlider.value) * 1000;
+      const laneIdx = Math.floor(Math.random() * layout.count);
+      const kinds = ["JUMP", "DUCK", "DODGE", "CLAP"];
+      const kind = kinds[Math.floor(Math.random() * kinds.length)];
+      const owner = twoPlayer ? (laneIdx < 2 ? "P1" : "P2") : "P1";
+      telegraphEl.textContent = `${kind} · ${owner} Lane ${twoPlayer ? (laneIdx % 2) + 1 : laneIdx + 1}`;
+
+      setTimeout(() => {
+        if (!runActive) return;
+        const currentLayout = getLaneLayout();
+        const safeLane = Math.min(laneIdx, currentLayout.count - 1);
+        const el = document.createElement("div");
+        el.className = "obstacle" + (kind === "DUCK" ? " duck-obs" : kind === "CLAP" ? " clap-obs" : "");
+        el.textContent = kind;
+        el.style.left = currentLayout.lefts[safeLane];
+        el.style.width = currentLayout.width;
+        lanesEl.appendChild(el);
+        obstacles.push({ el, laneIdx: safeLane, kind, top: -64, hit: false, cleared: false });
+      }, Math.max(0, 480 - leadMs));
+    }, 2800);
+
+    setInterval(() => {
+      if (!runActive) return;
+      const base = BIOME_META[selectedBiome].baseSpeed;
+      const speed = base + Math.min(5.5, runElapsed * 0.03);
+      const stageH = stageEl.clientHeight;
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        const o = obstacles[i];
+        o.top += speed;
+        o.el.style.top = o.top + "px";
+
+        if (!o.hit && o.top > stageH * 0.67 && o.top < stageH * 0.84) {
+          const playersToCheck = twoPlayer ? [p1, p2] : [p1];
+          for (const p of playersToCheck) {
+            const globalLane = p.lanes[Math.max(0, Math.min(p.lanes.length - 1, p.laneIdx))];
+            if (globalLane === o.laneIdx) {
+              const sidesteppedRecently = p.lastLaneIdx === o.laneIdx && performance.now() - p.lastLaneMoveAt < 950;
+              const cleared =
+                (o.kind === "JUMP" && p.action === "JUMP") ||
+                (o.kind === "DUCK" && p.action === "DUCK") ||
+                (o.kind === "CLAP" && performance.now() - p.lastClap < 900) ||
+                (o.kind === "DODGE" && sidesteppedRecently);
+              if (cleared && !o.cleared) { o.cleared = true; p.score += 15; renderPlayers(); }
+              else if (!cleared) { o.hit = true; damagePlayer(p, o.kind); }
+            }
+          }
+        }
+        if (o.top > stageH + 70) { o.el.remove(); obstacles.splice(i, 1); }
+      }
+    }, 16);
+  </script>
+</body>
+</html>
