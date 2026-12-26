@@ -59,18 +59,19 @@
     .lanes:not(.solo) .lane:nth-child(2) { border-right: 3px solid rgba(250,204,21,0.38); }
 
     .zone-tags {
-      position: absolute; top: 64px; left: 0; right: 0; z-index: 5;
-      display: flex; justify-content: space-between; align-items: center; padding: 0 20px; pointer-events: none;
+      position: absolute; top: 112px; left: 0; right: 0; z-index: 5;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 0 16px; pointer-events: none;
     }
-    .zone-tag { font-size: 12px; font-weight: 800; letter-spacing: 0.05em; padding: 4px 10px; border-radius: 999px; background: rgba(15,23,42,0.75); border: 1px solid var(--border); }
+    .zone-tag { font-size: 12px; font-weight: 800; letter-spacing: 0.05em; padding: 4px 10px; border-radius: 999px; background: rgba(15,23,42,0.78); border: 1px solid var(--border); white-space: nowrap; }
     .zone-tag.p1 { color: var(--p1); }
     .zone-tag.p2 { color: var(--p2); }
-    .biome-pill { font-size: 12px; font-weight: 800; padding: 4px 12px; border-radius: 999px; background: rgba(15,23,42,0.82); border: 1px solid var(--warn); color: #fde68a; }
+    .biome-pill { font-size: 12px; font-weight: 800; padding: 4px 12px; border-radius: 999px; background: rgba(15,23,42,0.85); border: 1px solid var(--warn); color: #fde68a; white-space: nowrap; }
 
     .telegraph {
-      position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 15;
-      background: rgba(10,16,24,0.9); border: 1px solid var(--warn); color: #fde68a;
-      padding: 8px 18px; border-radius: 999px; font-weight: 800; font-size: clamp(14px, 2vw, 20px);
+      position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 15;
+      background: rgba(10,16,24,0.92); border: 1px solid var(--warn); color: #fde68a;
+      padding: 7px 16px; border-radius: 999px; font-weight: 800; font-size: clamp(13px, 1.8vw, 19px);
       white-space: nowrap; box-shadow: 0 10px 30px rgba(0,0,0,0.45);
     }
 
@@ -91,8 +92,12 @@
     .dwell-tile small { font-size: 12px; color: #cbd5e1; font-weight: 600; margin-top: 4px; }
 
     .pause-dwell {
-      position: absolute; top: 16px; left: 16px; z-index: 22;
-      padding: 10px 14px; border-radius: 14px; font-size: 12px;
+      position: absolute; top: 60px; left: 16px; z-index: 22;
+      padding: 8px 12px; border-radius: 12px; font-size: 11px;
+    }
+    @media (max-width: 700px) {
+      .pause-dwell { top: auto; bottom: 14px; left: 14px; padding: 7px 10px; }
+      .zone-tags { top: 62px; flex-wrap: wrap; justify-content: center; }
     }
 
     .lobby {
@@ -102,9 +107,12 @@
     }
     .lobby.open { display: flex; }
     .lobby h1 { margin: 0; font-size: clamp(24px, 3.6vw, 40px); }
-    .lobby p { margin: 0; color: #cbd5e1; font-size: 14px; }
+    .lobby p { margin: 0; color: #cbd5e1; font-size: 14px; text-align: center; }
     .tile-grid {
-      display: grid; grid-template-columns: repeat(3, minmax(150px, 230px)); gap: 14px; width: min(92vw, 720px);
+      display: grid; grid-template-columns: repeat(3, minmax(140px, 230px)); gap: 14px; width: min(94vw, 720px);
+    }
+    @media (max-width: 560px) {
+      .tile-grid { grid-template-columns: 1fr; max-width: 320px; }
     }
     .tile-row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
 
@@ -367,14 +375,16 @@
     }
 
     const BIOME_META = {
-      jungle:  { label: "Lost Jungle",    cls: "",               baseSpeed: 7.5 },
-      caverns: { label: "Crystal Caverns", cls: "biome-caverns", baseSpeed: 8.6 },
-      volcano: { label: "Volcano Dash",    cls: "biome-volcano", baseSpeed: 9.8 }
+      jungle:  { label: "Lost Jungle",    cls: "",               baseSpeed: 6.2 },
+      caverns: { label: "Crystal Caverns", cls: "biome-caverns", baseSpeed: 7.2 },
+      volcano: { label: "Volcano Dash",    cls: "biome-volcano", baseSpeed: 8.2 }
     };
     let selectedBiome = "jungle";
     let twoPlayer = true, runActive = false, cameraRunning = false, lastTime = -1;
-    let runElapsed = 0, teamBoosts = 0, landmarker = null, latestPoses = [];
+    let runElapsed = 0, runStartedAt = 0, teamBoosts = 0, landmarker = null, latestPoses = [];
     const obstacles = [];
+    const MAX_ACTIVE_OBSTACLES = 3;
+    const GRACE_PERIOD_MS = 2500;
 
     const P1_MAX_X = 0.46, P2_MIN_X = 0.54, MIN_SHOULDER_WIDTH = 0.07;
 
@@ -449,12 +459,12 @@
 
     function startRun() {
       p1.hp = 3; p2.hp = 3; p1.score = 0; p2.score = 0;
-      teamBoosts = 0; runElapsed = 0; runActive = true;
+      teamBoosts = 0; runElapsed = 0; runStartedAt = performance.now(); runActive = true;
       document.getElementById("teamBoosts").textContent = 0;
       lobbyEl.classList.remove("open");
       summaryModal.classList.remove("open");
       while (obstacles.length) obstacles.pop().el.remove();
-      telegraphEl.textContent = `GO! ${BIOME_META[selectedBiome].label}`;
+      telegraphEl.textContent = `Get ready! ${BIOME_META[selectedBiome].label}`;
       beep(660, 0.14, "triangle", 0.1);
       renderPlayers();
     }
@@ -730,7 +740,7 @@
       canvas.width = video.videoWidth || 640;
       canvas.height = video.videoHeight || 480;
       cameraRunning = true;
-      statusEl.textContent = "Camera live — hold hand on a tile or Calibrate";
+      statusEl.textContent = "Camera live — step back so shoulders & hips show, then Calibrate";
       requestAnimationFrame(poseLoop);
     });
 
@@ -797,16 +807,22 @@
 
     setInterval(() => {
       if (!runActive) return;
+      if (performance.now() - runStartedAt < GRACE_PERIOD_MS) return;
+      if (obstacles.length >= MAX_ACTIVE_OBSTACLES) return;
+
       const layout = getLaneLayout();
       const leadMs = Number(leadSlider.value) * 1000;
       const laneIdx = Math.floor(Math.random() * layout.count);
       const kinds = ["JUMP", "DUCK", "DODGE", "CLAP"];
       const kind = kinds[Math.floor(Math.random() * kinds.length)];
       const owner = twoPlayer ? (laneIdx < 2 ? "P1" : "P2") : "P1";
-      telegraphEl.textContent = `${kind} · ${owner} Lane ${twoPlayer ? (laneIdx % 2) + 1 : laneIdx + 1}`;
+      const anyTracked = !cameraRunning || p1.tracked || (twoPlayer && p2.tracked);
+      telegraphEl.textContent = anyTracked
+        ? `${kind} · ${owner} Lane ${twoPlayer ? (laneIdx % 2) + 1 : laneIdx + 1}`
+        : "Step back so camera sees shoulders & hips";
 
       setTimeout(() => {
-        if (!runActive) return;
+        if (!runActive || obstacles.length >= MAX_ACTIVE_OBSTACLES) return;
         const currentLayout = getLaneLayout();
         const safeLane = Math.min(laneIdx, currentLayout.count - 1);
         const el = document.createElement("div");
@@ -817,12 +833,12 @@
         lanesEl.appendChild(el);
         obstacles.push({ el, laneIdx: safeLane, kind, top: -64, hit: false, cleared: false });
       }, Math.max(0, 480 - leadMs));
-    }, 2800);
+    }, 3800);
 
     setInterval(() => {
       if (!runActive) return;
       const base = BIOME_META[selectedBiome].baseSpeed;
-      const speed = base + Math.min(5.5, runElapsed * 0.03);
+      const speed = base + Math.min(4.2, runElapsed * 0.025);
       const stageH = stageEl.clientHeight;
       for (let i = obstacles.length - 1; i >= 0; i--) {
         const o = obstacles[i];
@@ -832,6 +848,7 @@
         if (!o.hit && o.top > stageH * 0.67 && o.top < stageH * 0.84) {
           const playersToCheck = twoPlayer ? [p1, p2] : [p1];
           for (const p of playersToCheck) {
+            if (cameraRunning && !p.tracked) continue;
             const globalLane = p.lanes[Math.max(0, Math.min(p.lanes.length - 1, p.laneIdx))];
             if (globalLane === o.laneIdx) {
               const sidesteppedRecently = p.lastLaneIdx === o.laneIdx && performance.now() - p.lastLaneMoveAt < 950;
